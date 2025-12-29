@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Platinum Funding - NotebookLM + Lender System</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --primary-dark: #4f46e5;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --dark: #1e1e2e;
+            --darker: #11111b;
+            --light: #cdd6f4;
+            --muted: #6c7086;
+        }
+        
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: linear-gradient(135deg, var(--darker) 0%, var(--dark) 100%);
+            color: var(--light);
+            min-height: 100vh;
+            line-height: 1.6;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+        
+        header {
+            text-align: center;
+            margin-bottom: 60px;
+        }
+        
+        h1 {
+            font-size: 3rem;
+            background: linear-gradient(135deg, var(--primary), var(--success));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            color: var(--muted);
+            font-size: 1.25rem;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 6px 16px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            margin: 5px;
+        }
+        
+        .badge-primary { background: var(--primary); }
+        .badge-success { background: var(--success); }
+        .badge-warning { background: var(--warning); color: #000; }
+        
+        .section {
+            background: rgba(255,255,255,0.03);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 16px;
+            padding: 30px;
+            margin-bottom: 30px;
+        }
+        
+        .section h2 {
+            font-size: 1.75rem;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .section h2 .icon {
+            font-size: 2rem;
+        }
+        
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+        
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+        }
+        
+        .card {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 12px;
+            padding: 20px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        
+        .card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        
+        .card h3 {
+            font-size: 1.1rem;
+            margin-bottom: 10px;
+            color: var(--primary);
+        }
+        
+        .card p {
+            color: var(--muted);
+            font-size: 0.95rem;
+        }
+        
+        .workflow-card {
+            border-left: 4px solid var(--primary);
+        }
+        
+        .workflow-card.sync { border-left-color: var(--success); }
+        .workflow-card.lookup { border-left-color: var(--warning); }
+        .workflow-card.chat { border-left-color: var(--primary); }
+        .workflow-card.audio { border-left-color: #ec4899; }
+        .workflow-card.batch { border-left-color: #8b5cf6; }
+        
+        .flow-diagram {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+            padding: 30px;
+            background: rgba(0,0,0,0.2);
+            border-radius: 12px;
+            margin: 20px 0;
+        }
+        
+        .flow-box {
+            background: var(--dark);
+            border: 2px solid var(--primary);
+            border-radius: 10px;
+            padding: 15px 25px;
+            text-align: center;
+            min-width: 150px;
+        }
+        
+        .flow-box.source { border-color: var(--success); }
+        .flow-box.process { border-color: var(--warning); }
+        .flow-box.output { border-color: #ec4899; }
+        
+        .flow-arrow {
+            font-size: 1.5rem;
+            color: var(--muted);
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        
+        th, td {
+            padding: 12px 15px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        th {
+            background: rgba(99, 102, 241, 0.2);
+            font-weight: 600;
+        }
+        
+        tr:hover td {
+            background: rgba(255,255,255,0.03);
+        }
+        
+        code {
+            background: rgba(0,0,0,0.3);
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-family: 'Fira Code', monospace;
+            font-size: 0.9rem;
+        }
+        
+        pre {
+            background: rgba(0,0,0,0.4);
+            padding: 20px;
+            border-radius: 10px;
+            overflow-x: auto;
+            margin: 15px 0;
+        }
+        
+        pre code {
+            background: none;
+            padding: 0;
+        }
+        
+        .checklist {
+            list-style: none;
+        }
+        
+        .checklist li {
+            padding: 10px 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .checklist li::before {
+            content: '☐';
+            font-size: 1.2rem;
+        }
+        
+        .endpoint-list {
+            display: grid;
+            gap: 10px;
+        }
+        
+        .endpoint {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            padding: 12px 15px;
+            background: rgba(0,0,0,0.2);
+            border-radius: 8px;
+        }
+        
+        .method {
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 0.8rem;
+            min-width: 60px;
+            text-align: center;
+        }
+        
+        .method.get { background: var(--success); }
+        .method.post { background: var(--warning); color: #000; }
+        
+        .endpoint-path {
+            font-family: 'Fira Code', monospace;
+            flex: 1;
+        }
+        
+        .file-list {
+            display: grid;
+            gap: 10px;
+        }
+        
+        .file-item {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            padding: 15px;
+            background: rgba(0,0,0,0.2);
+            border-radius: 8px;
+        }
+        
+        .file-icon {
+            font-size: 2rem;
+        }
+        
+        .file-info h4 {
+            margin-bottom: 5px;
+        }
+        
+        .file-info p {
+            color: var(--muted);
+            font-size: 0.9rem;
+        }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin: 20px 0;
+        }
+        
+        .stat-box {
+            background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(16, 185, 129, 0.1));
+            border-radius: 12px;
+            padding: 25px;
+            text-align: center;
+        }
+        
+        .stat-value {
+            font-size: 2.5rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, var(--primary), var(--success));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        
+        .stat-label {
+            color: var(--muted);
+            margin-top: 5px;
+        }
+        
+        footer {
+            text-align: center;
+            padding: 40px;
+            color: var(--muted);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🏦 Platinum Funding Group</h1>
+            <p class="subtitle">NotebookLM + Lender Requirements Integration System</p>
+            <div style="margin-top: 20px;">
+                <span class="badge badge-primary">5 n8n Workflows</span>
+                <span class="badge badge-success">6 Database Tables</span>
+                <span class="badge badge-warning">10+ API Endpoints</span>
+            </div>
+        </header>
+
+        <!-- OVERVIEW STATS -->
+        <div class="stats-grid">
+            <div class="stat-box">
+                <div class="stat-value">1,007+</div>
+                <div class="stat-label">Lenders in Database</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value">50</div>
+                <div class="stat-label">States Covered</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value">24/7</div>
+                <div class="stat-label">Auto-Sync</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value">∞</div>
+                <div class="stat-label">Knowledge Scaling</div>
+            </div>
+        </div>
+
+        <!-- SYSTEM ARCHITECTURE -->
+        <section class="section">
+            <h2><span class="icon">🏗️</span> System Architecture</h2>
+            
+            <div class="flow-diagram">
+                <div class="flow-box source">
+                    📓 NotebookLM<br><small>Knowledge Source</small>
+                </div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-box source">
+                    🔍 Web Search<br><small>Apify + Google</small>
+                </div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-box process">
+                    ⚙️ n8n Workflows<br><small>5 Automations</small>
+                </div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-box process">
+                    🤖 Gemini AI<br><small>Data Extraction</small>
+                </div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-box output">
+                    💾 MySQL<br><small>6 Tables</small>
+                </div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-box output">
+                    🌐 PHP API<br><small>10+ Endpoints</small>
+                </div>
+            </div>
+        </section>
+
+        <!-- N8N WORKFLOWS -->
+        <section class="section">
+            <h2><span class="icon">⚡</span> n8n Workflows</h2>
+            
+            <div class="grid-2">
+                <div class="card workflow-card sync">
+                    <h3>01 - NotebookLM Knowledge Sync</h3>
+                    <p>Daily extraction of insights, flash cards, and briefings from NotebookLM notebooks via Apify.</p>
+                    <br>
+                    <code>POST /webhook/notebooklm-sync</code>
+                </div>
+                
+                <div class="card workflow-card lookup">
+                    <h3>02 - Lender Requirements Lookup</h3>
+                    <p>Real-time requirements lookup with database cache and web scraping fallback.</p>
+                    <br>
+                    <code>POST /webhook/lender-requirements</code>
+                </div>
+                
+                <div class="card workflow-card chat">
+                    <h3>03 - Jenni AI Enhanced Chat</h3>
+                    <p>Chat combining lender database + NotebookLM knowledge + training content.</p>
+                    <br>
+                    <code>POST /webhook/jenni-chat-enhanced</code>
+                </div>
+                
+                <div class="card workflow-card audio">
+                    <h3>04 - Audio Briefing Generator</h3>
+                    <p>Podcast-style client briefings with two AI hosts discussing funding options.</p>
+                    <br>
+                    <code>POST /webhook/generate-audio-briefing</code>
+                </div>
+                
+                <div class="card workflow-card batch">
+                    <h3>05 - Batch Requirements Scraper</h3>
+                    <p>Weekly automated population of missing lender requirements data.</p>
+                    <br>
+                    <code>Weekly Schedule + Manual Trigger</code>
+                </div>
+            </div>
+        </section>
+
+        <!-- DATABASE TABLES -->
+        <section class="section">
+            <h2><span class="icon">💾</span> Database Tables</h2>
+            
+            <table>
+                <thead>
+                    <tr>
+                        <th>Table</th>
+                        <th>Purpose</th>
+                        <th>Key Data</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><code>wp_lender_requirements</code></td>
+                        <td>Cached/scraped lender requirements</td>
+                        <td>credit_score, time_in_business, revenue, documentation</td>
+                    </tr>
+                    <tr>
+                        <td><code>wp_lender_knowledge_base</code></td>
+                        <td>NotebookLM extracted content</td>
+                        <td>insights, flash_cards, briefings, sources</td>
+                    </tr>
+                    <tr>
+                        <td><code>wp_lender_training_content</code></td>
+                        <td>Q&A training material</td>
+                        <td>category, question, answer, difficulty</td>
+                    </tr>
+                    <tr>
+                        <td><code>wp_lender_audio_briefings</code></td>
+                        <td>Generated audio scripts</td>
+                        <td>client_info, audio_script, lenders_included</td>
+                    </tr>
+                    <tr>
+                        <td><code>wp_notebooklm_sync_log</code></td>
+                        <td>Sync operation tracking</td>
+                        <td>sync_type, status, items_processed</td>
+                    </tr>
+                    <tr>
+                        <td><code>wp_requirements_api_log</code></td>
+                        <td>API usage tracking</td>
+                        <td>endpoint, lender, response_source, timing</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- API ENDPOINTS -->
+        <section class="section">
+            <h2><span class="icon">📡</span> API Endpoints</h2>
+            <p style="margin-bottom: 20px;">Base URL: <code>https://platinumfunding.io/requirements-api.php</code></p>
+            
+            <div class="endpoint-list">
+                <div class="endpoint">
+                    <span class="method get">GET</span>
+                    <span class="endpoint-path">?action=requirements&lender=Chase Bank</span>
+                    <span style="color: var(--muted);">Get lender requirements</span>
+                </div>
+                <div class="endpoint">
+                    <span class="method get">GET</span>
+                    <span class="endpoint-path">?action=search&q=0% APR</span>
+                    <span style="color: var(--muted);">Search all content</span>
+                </div>
+                <div class="endpoint">
+                    <span class="method get">GET</span>
+                    <span class="endpoint-path">?action=training&category=credit_basics</span>
+                    <span style="color: var(--muted);">Get training content</span>
+                </div>
+                <div class="endpoint">
+                    <span class="method get">GET</span>
+                    <span class="endpoint-path">?action=knowledge</span>
+                    <span style="color: var(--muted);">List NotebookLM data</span>
+                </div>
+                <div class="endpoint">
+                    <span class="method post">POST</span>
+                    <span class="endpoint-path">?action=generate_briefing</span>
+                    <span style="color: var(--muted);">Generate audio briefing</span>
+                </div>
+                <div class="endpoint">
+                    <span class="method get">GET</span>
+                    <span class="endpoint-path">?action=stats</span>
+                    <span style="color: var(--muted);">System statistics</span>
+                </div>
+                <div class="endpoint">
+                    <span class="method get">GET</span>
+                    <span class="endpoint-path">?action=sync_status</span>
+                    <span style="color: var(--muted);">Sync history</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- FILES INCLUDED -->
+        <section class="section">
+            <h2><span class="icon">📁</span> Files Included</h2>
+            
+            <div class="grid-2">
+                <div>
+                    <h3 style="margin-bottom: 15px;">📂 n8n-workflows/</h3>
+                    <div class="file-list">
+                        <div class="file-item">
+                            <span class="file-icon">📄</span>
+                            <div class="file-info">
+                                <h4>01-notebooklm-knowledge-sync.json</h4>
+                                <p>Daily NotebookLM extraction</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">📄</span>
+                            <div class="file-info">
+                                <h4>02-lender-requirements-lookup.json</h4>
+                                <p>Requirements with web scrape fallback</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">📄</span>
+                            <div class="file-info">
+                                <h4>03-jenni-ai-enhanced-chat.json</h4>
+                                <p>Enhanced chat with all context</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">📄</span>
+                            <div class="file-info">
+                                <h4>04-audio-briefing-generator.json</h4>
+                                <p>Podcast-style briefings</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">📄</span>
+                            <div class="file-info">
+                                <h4>05-batch-requirements-scraper.json</h4>
+                                <p>Weekly batch processing</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div>
+                    <h3 style="margin-bottom: 15px;">📂 Other Files</h3>
+                    <div class="file-list">
+                        <div class="file-item">
+                            <span class="file-icon">🗄️</span>
+                            <div class="file-info">
+                                <h4>database/schema.sql</h4>
+                                <p>Complete MySQL schema (6 tables, 4 views)</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">🐘</span>
+                            <div class="file-info">
+                                <h4>api/requirements-api.php</h4>
+                                <p>Complete PHP API (10+ endpoints)</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">📖</span>
+                            <div class="file-info">
+                                <h4>docs/IMPLEMENTATION.md</h4>
+                                <p>Full implementation guide</p>
+                            </div>
+                        </div>
+                        <div class="file-item">
+                            <span class="file-icon">🌐</span>
+                            <div class="file-info">
+                                <h4>frontend/system-docs.html</h4>
+                                <p>This documentation page</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- DEPLOYMENT CHECKLIST -->
+        <section class="section">
+            <h2><span class="icon">✅</span> Deployment Checklist</h2>
+            
+            <div class="grid-3">
+                <div class="card">
+                    <h3>Phase 1: Database</h3>
+                    <ul class="checklist">
+                        <li>Run schema.sql</li>
+                        <li>Verify 6 tables created</li>
+                        <li>Check seed data</li>
+                    </ul>
+                </div>
+                
+                <div class="card">
+                    <h3>Phase 2: n8n</h3>
+                    <ul class="checklist">
+                        <li>Import 5 workflows</li>
+                        <li>Create MySQL credential</li>
+                        <li>Activate all workflows</li>
+                        <li>Test webhooks</li>
+                    </ul>
+                </div>
+                
+                <div class="card">
+                    <h3>Phase 3: API</h3>
+                    <ul class="checklist">
+                        <li>Upload PHP file</li>
+                        <li>Test /stats endpoint</li>
+                        <li>Test /requirements</li>
+                    </ul>
+                </div>
+                
+                <div class="card">
+                    <h3>Phase 4: Frontend</h3>
+                    <ul class="checklist">
+                        <li>Add JS functions</li>
+                        <li>Update lender cards</li>
+                        <li>Test UI integration</li>
+                    </ul>
+                </div>
+                
+                <div class="card">
+                    <h3>Phase 5: NotebookLM</h3>
+                    <ul class="checklist">
+                        <li>Create notebooks</li>
+                        <li>Upload lender docs</li>
+                        <li>Generate flash cards</li>
+                        <li>Trigger first sync</li>
+                    </ul>
+                </div>
+                
+                <div class="card">
+                    <h3>Phase 6: Testing</h3>
+                    <ul class="checklist">
+                        <li>Test full flow</li>
+                        <li>Verify caching</li>
+                        <li>Check error handling</li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+
+        <!-- CREDENTIALS -->
+        <section class="section">
+            <h2><span class="icon">🔑</span> Credentials Reference</h2>
+            
+            <table>
+                <thead>
+                    <tr>
+                        <th>Service</th>
+                        <th>Key/Token</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>MySQL Database</td>
+                        <td><code>srv1999.hstgr.io / u442031809_dzXPV</code></td>
+                        <td><span class="badge badge-success">Configured</span></td>
+                    </tr>
+                    <tr>
+                        <td>Apify API</td>
+                        <td><code>apify_api_KoBf...ns2f9</code></td>
+                        <td><span class="badge badge-success">Hardcoded</span></td>
+                    </tr>
+                    <tr>
+                        <td>Gemini AI</td>
+                        <td><code>AIzaSyBQJK...VRO8o</code></td>
+                        <td><span class="badge badge-success">Hardcoded</span></td>
+                    </tr>
+                    <tr>
+                        <td>Google App Password</td>
+                        <td><code>Create at myaccount.google.com</code></td>
+                        <td><span class="badge badge-warning">Required</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <footer>
+            <p>Platinum Funding Group - NotebookLM Integration System</p>
+            <p style="margin-top: 10px;">Version 1.0 | December 2025</p>
+        </footer>
+    </div>
+</body>
+</html>

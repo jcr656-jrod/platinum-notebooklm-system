@@ -1,0 +1,94 @@
+{
+  "name": "PF-04: Audio Briefing Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-audio-briefing",
+        "options": {"responseMode": "responseNode"}
+      },
+      "id": "webhook",
+      "name": "Briefing Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "generate-audio-briefing"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body || input;\n\nconst clientName = body.clientName || body.client_name || 'Valued Client';\nconst creditScore = parseInt(body.creditScore || body.credit_score || 700);\nconst bureau = (body.bureau || 'TU').toUpperCase();\nconst state = (body.state || 'FL').toUpperCase();\nconst lenderType = (body.lenderType || body.lender_type || 'BUSINESS').toUpperCase();\nconst fundingGoal = body.fundingGoal || body.funding_goal || 'business funding';\nconst email = body.email || null;\n\nreturn {\n  json: {\n    clientName,\n    creditScore,\n    bureau,\n    state,\n    lenderType,\n    fundingGoal,\n    email,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "id": "parse",
+      "name": "Parse Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=SELECT lender_name, min_score, primary_bureau, product_types,\n       credit_limit_min, credit_limit_max, zero_apr_months, notes\nFROM wp_lender_state_bureau \nWHERE min_score <= {{$json.creditScore}}\n  AND state_code = '{{$json.state}}'\n  AND product_category = '{{$json.lenderType}}'\n  AND (primary_bureau = '{{$json.bureau}}' OR primary_bureau = 'ALL')\nORDER BY zero_apr_months DESC, credit_limit_max DESC\nLIMIT 15"
+      },
+      "id": "get-lenders",
+      "name": "Get Top Lenders",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [440, 300],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "jsCode": "const clientInfo = $('Parse Input').first().json;\nconst lenderResults = $('Get Top Lenders').all();\nconst lenders = lenderResults.map(l => l.json);\n\n// Separate lenders by features\nconst zeroAprLenders = lenders.filter(l => l.zero_apr_months > 0).slice(0, 5);\nconst highLimitLenders = [...lenders].sort((a, b) => (b.credit_limit_max || 0) - (a.credit_limit_max || 0)).slice(0, 5);\n\n// Build podcast-style script\nlet script = `[INTRO MUSIC FADE IN]\\n\\n`;\nscript += `[HOST - SARAH]\\nWelcome to your personalized funding briefing from Platinum Funding Group! I'm Sarah, and today we have some exciting news for ${clientInfo.clientName}.\\n\\n`;\nscript += `[CO-HOST - MIKE]\\nThat's right, Sarah! With a ${clientInfo.creditScore} credit score pulling from ${clientInfo.bureau}, we've identified ${lenders.length} excellent ${clientInfo.lenderType.toLowerCase()} funding options in ${clientInfo.state}.\\n\\n`;\n\n// 0% APR Section\nif (zeroAprLenders.length > 0) {\n  script += `[SARAH]\\nLet's start with the best part - zero percent APR offers! These are fantastic for ${clientInfo.fundingGoal}.\\n\\n`;\n  script += `[MIKE]\\n`;\n  zeroAprLenders.forEach((l, i) => {\n    script += `Number ${i + 1}: ${l.lender_name} is offering an incredible ${l.zero_apr_months} months of 0% APR! `;\n    if (l.credit_limit_max) {\n      script += `Credit limits go up to $${Number(l.credit_limit_max).toLocaleString()}. `;\n    }\n    script += `They pull from ${l.primary_bureau} bureau.\\n\\n`;\n  });\n}\n\n// High Limit Section\nscript += `[SARAH]\\nNow let's talk about maximum funding potential. ${clientInfo.clientName}, here's where you can access the most capital:\\n\\n`;\nscript += `[MIKE]\\n`;\nhighLimitLenders.filter(l => !zeroAprLenders.includes(l)).slice(0, 3).forEach(l => {\n  script += `${l.lender_name} offers credit limits up to $${Number(l.credit_limit_max || 0).toLocaleString()} for ${l.product_types}. `;\n});\nscript += `\\n\\n`;\n\n// Strategy Recommendation\nscript += `[SARAH]\\nSo Mike, what's your recommended strategy for ${clientInfo.clientName}?\\n\\n`;\nscript += `[MIKE]\\nGreat question! Based on the ${clientInfo.creditScore} score and goal of ${clientInfo.fundingGoal}, I'd recommend:\\n\\n`;\nscript += `First, apply to ${zeroAprLenders[0]?.lender_name || lenders[0]?.lender_name || 'the top lender'} to lock in that 0% APR period. `;\nscript += `Then, consider ${highLimitLenders[0]?.lender_name || lenders[1]?.lender_name || 'a high-limit option'} for maximum funding capacity.\\n\\n`;\nscript += `Remember, we have access to over 1,007 lenders nationwide - this is just the cream of the crop for your specific situation!\\n\\n`;\n\n// Closing\nscript += `[SARAH]\\nExcellent advice! ${clientInfo.clientName}, if you're ready to move forward, Platinum Funding Group is here to help every step of the way.\\n\\n`;\nscript += `[MIKE]\\nThanks for listening to your personalized funding briefing. Until next time!\\n\\n`;\nscript += `[OUTRO MUSIC FADE OUT]`;\n\nreturn {\n  json: {\n    clientInfo,\n    lenders: lenders.slice(0, 10),\n    zeroAprCount: zeroAprLenders.length,\n    audioScript: script,\n    scriptWordCount: script.split(/\\s+/).length\n  }\n};"
+      },
+      "id": "generate-script",
+      "name": "Generate Audio Script",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyBQJKQIiexeLvuKOBWqlCvdWqG2lJVRO8o",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Enhance this podcast script to sound more natural and engaging. Add enthusiasm, verbal fillers like 'you know', 'absolutely', and natural conversation flow. Keep the same information but make it sound like two real hosts having a conversation:\\n\\n{{$json.audioScript}}\\n\\nReturn ONLY the enhanced script, nothing else.\"\n    }]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.9,\n    \"maxOutputTokens\": 2500\n  }\n}"
+      },
+      "id": "gemini-enhance",
+      "name": "Gemini Enhance Script",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const geminiResponse = $input.first().json;\nconst scriptData = $('Generate Audio Script').first().json;\n\n// Extract enhanced script\nlet enhancedScript = '';\ntry {\n  enhancedScript = geminiResponse.candidates?.[0]?.content?.parts?.[0]?.text || scriptData.audioScript;\n} catch(e) {\n  enhancedScript = scriptData.audioScript;\n}\n\nconst wordCount = enhancedScript.split(/\\s+/).length;\nconst estimatedMinutes = Math.ceil(wordCount / 150); // ~150 words per minute spoken\n\nreturn {\n  json: {\n    success: true,\n    clientName: scriptData.clientInfo.clientName,\n    creditScore: scriptData.clientInfo.creditScore,\n    state: scriptData.clientInfo.state,\n    lenderType: scriptData.clientInfo.lenderType,\n    lenderCount: scriptData.lenders.length,\n    zeroAprCount: scriptData.zeroAprCount,\n    topLenders: scriptData.lenders.slice(0, 5).map(l => ({\n      name: l.lender_name,\n      minScore: l.min_score,\n      zeroAprMonths: l.zero_apr_months,\n      maxCredit: l.credit_limit_max,\n      bureau: l.primary_bureau\n    })),\n    audioScript: enhancedScript,\n    originalScript: scriptData.audioScript,\n    scriptWordCount: wordCount,\n    estimatedDuration: `${estimatedMinutes} minute${estimatedMinutes > 1 ? 's' : ''}`,\n    generatedAt: new Date().toISOString()\n  }\n};"
+      },
+      "id": "format-output",
+      "name": "Format Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1320, 300]
+    }
+  ],
+  "connections": {
+    "Briefing Webhook": {"main": [[{"node": "Parse Input", "type": "main", "index": 0}]]},
+    "Parse Input": {"main": [[{"node": "Get Top Lenders", "type": "main", "index": 0}]]},
+    "Get Top Lenders": {"main": [[{"node": "Generate Audio Script", "type": "main", "index": 0}]]},
+    "Generate Audio Script": {"main": [[{"node": "Gemini Enhance Script", "type": "main", "index": 0}]]},
+    "Gemini Enhance Script": {"main": [[{"node": "Format Output", "type": "main", "index": 0}]]},
+    "Format Output": {"main": [[{"node": "Respond", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"}
+}

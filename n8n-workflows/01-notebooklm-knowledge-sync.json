@@ -1,0 +1,159 @@
+{
+  "name": "PF-01: NotebookLM Knowledge Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "hours", "hoursInterval": 24}]
+        }
+      },
+      "id": "schedule",
+      "name": "Daily 6AM Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "notebooklm-sync",
+        "options": {"responseMode": "lastNode"}
+      },
+      "id": "webhook",
+      "name": "Manual Sync Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 500],
+      "webhookId": "notebooklm-sync"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/clearpath~notebooklm-api/runs?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"email\": \"{{$credentials.googleEmail}}\",\n  \"appPassword\": \"{{$credentials.googleAppPassword}}\",\n  \"limit\": 20,\n  \"includeSourceSummaries\": true,\n  \"includeFlashCardContent\": true\n}"
+      },
+      "id": "apify-start",
+      "name": "Start Apify Export",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [300, 400]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "wait",
+      "name": "Wait 30s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [520, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{$('Start Apify Export').item.json.data.id}}?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9"
+      },
+      "id": "check-status",
+      "name": "Check Run Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"},
+          "conditions": [{
+            "id": "done",
+            "leftValue": "={{ $json.data.status }}",
+            "rightValue": "SUCCEEDED",
+            "operator": {"type": "string", "operation": "equals"}
+          }],
+          "combinator": "and"
+        }
+      },
+      "id": "if-done",
+      "name": "Completed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [960, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/datasets/{{$('Start Apify Export').item.json.data.defaultDatasetId}}/items?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9"
+      },
+      "id": "get-data",
+      "name": "Get NotebookLM Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const notebooks = $input.all();\nconst results = [];\n\nfor (const item of notebooks) {\n  const nb = item.json;\n  if (!nb.projectId) continue;\n  \n  // Check if lender-related\n  const title = (nb.projectTitle || '').toLowerCase();\n  const summary = (nb.notebookSummary || '').toLowerCase();\n  const isRelevant = title.includes('lender') || title.includes('funding') || \n                     title.includes('credit') || title.includes('loan') ||\n                     title.includes('bank') || title.includes('finance') ||\n                     summary.includes('lender') || summary.includes('loan');\n  \n  // Extract insights from conversations\n  const insights = [];\n  if (nb.conversations) {\n    for (const conv of nb.conversations) {\n      for (const turn of conv.turns || []) {\n        if (turn.role === 'assistant' && turn.content) {\n          insights.push({\n            content: turn.content.substring(0, 1500),\n            citations: turn.citations || [],\n            timestamp: turn.timestamp\n          });\n        }\n      }\n    }\n  }\n  \n  // Extract flash cards\n  const flashCards = [];\n  if (nb.flashCards) {\n    for (const deck of nb.flashCards) {\n      for (const card of deck.cards || []) {\n        flashCards.push({ question: card.front, answer: card.back });\n      }\n    }\n  }\n  \n  // Extract briefings\n  const briefings = (nb.briefingDocs || []).map(doc => ({\n    title: doc.title,\n    content: doc.content,\n    createdAt: doc.createdAt\n  }));\n  \n  results.push({\n    notebookId: nb.projectId,\n    notebookTitle: nb.projectTitle,\n    notebookEmoji: nb.projectEmoji || '📓',\n    summary: nb.notebookSummary || '',\n    suggestedQuestions: JSON.stringify(nb.suggestedQuestions || []),\n    isLenderRelated: isRelevant,\n    sourceCount: (nb.sources || []).length,\n    conversationCount: (nb.conversations || []).length,\n    flashCardCount: flashCards.length,\n    insightsJson: JSON.stringify(insights),\n    flashCardsJson: JSON.stringify(flashCards),\n    briefingsJson: JSON.stringify(briefings),\n    sourcesJson: JSON.stringify(nb.sources || []),\n    audioUrlsJson: JSON.stringify(nb.audioOverviews || []),\n    videoUrlsJson: JSON.stringify(nb.videoOverviews || []),\n    extractedAt: new Date().toISOString()\n  });\n}\n\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "process",
+      "name": "Process Notebooks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=INSERT INTO wp_lender_knowledge_base \n  (notebook_id, notebook_title, notebook_emoji, summary, suggested_questions,\n   source_count, conversation_count, flash_card_count,\n   insights_json, flash_cards_json, briefings_json, sources_json, \n   audio_urls_json, video_urls_json, extracted_at)\nVALUES \n  ('{{$json.notebookId}}', \n   '{{$json.notebookTitle.replace(/'/g, \"''\")}}',\n   '{{$json.notebookEmoji}}',\n   '{{$json.summary.replace(/'/g, \"''\").substring(0, 10000)}}',\n   '{{$json.suggestedQuestions.replace(/'/g, \"''\")}}',\n   {{$json.sourceCount}},\n   {{$json.conversationCount}},\n   {{$json.flashCardCount}},\n   '{{$json.insightsJson.replace(/'/g, \"''\")}}',\n   '{{$json.flashCardsJson.replace(/'/g, \"''\")}}',\n   '{{$json.briefingsJson.replace(/'/g, \"''\")}}',\n   '{{$json.sourcesJson.replace(/'/g, \"''\")}}',\n   '{{$json.audioUrlsJson.replace(/'/g, \"''\")}}',\n   '{{$json.videoUrlsJson.replace(/'/g, \"''\")}}',\n   '{{$json.extractedAt}}')\nON DUPLICATE KEY UPDATE\n  notebook_title = VALUES(notebook_title),\n  summary = VALUES(summary),\n  suggested_questions = VALUES(suggested_questions),\n  source_count = VALUES(source_count),\n  conversation_count = VALUES(conversation_count),\n  flash_card_count = VALUES(flash_card_count),\n  insights_json = VALUES(insights_json),\n  flash_cards_json = VALUES(flash_cards_json),\n  briefings_json = VALUES(briefings_json),\n  sources_json = VALUES(sources_json),\n  audio_urls_json = VALUES(audio_urls_json),\n  video_urls_json = VALUES(video_urls_json),\n  extracted_at = VALUES(extracted_at)"
+      },
+      "id": "save-db",
+      "name": "Save to Database",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [1620, 300],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=INSERT INTO wp_notebooklm_sync_log \n  (sync_type, trigger_source, notebooks_processed, insights_extracted, flash_cards_extracted, \n   apify_run_id, started_at, completed_at, duration_seconds, status)\nVALUES \n  ('notebooklm_full', 'scheduled', \n   {{$('Process Notebooks').all().length}},\n   {{$('Process Notebooks').all().reduce((sum, item) => sum + JSON.parse(item.json.insightsJson || '[]').length, 0)}},\n   {{$('Process Notebooks').all().reduce((sum, item) => sum + item.json.flashCardCount, 0)}},\n   '{{$('Start Apify Export').item.json.data.id}}',\n   NOW() - INTERVAL 2 MINUTE,\n   NOW(),\n   120,\n   'completed')"
+      },
+      "id": "log-sync",
+      "name": "Log Sync",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [1840, 300],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {"id": "summary", "name": "message", "value": "=NotebookLM sync complete: {{$('Process Notebooks').all().length}} notebooks processed", "type": "string"},
+            {"id": "ts", "name": "timestamp", "value": "={{new Date().toISOString()}}", "type": "string"}
+          ]
+        }
+      },
+      "id": "summary",
+      "name": "Summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [2060, 300]
+    }
+  ],
+  "connections": {
+    "Daily 6AM Trigger": {"main": [[{"node": "Start Apify Export", "type": "main", "index": 0}]]},
+    "Manual Sync Webhook": {"main": [[{"node": "Start Apify Export", "type": "main", "index": 0}]]},
+    "Start Apify Export": {"main": [[{"node": "Wait 30s", "type": "main", "index": 0}]]},
+    "Wait 30s": {"main": [[{"node": "Check Run Status", "type": "main", "index": 0}]]},
+    "Check Run Status": {"main": [[{"node": "Completed?", "type": "main", "index": 0}]]},
+    "Completed?": {"main": [[{"node": "Get NotebookLM Data", "type": "main", "index": 0}], [{"node": "Wait 30s", "type": "main", "index": 0}]]},
+    "Get NotebookLM Data": {"main": [[{"node": "Process Notebooks", "type": "main", "index": 0}]]},
+    "Process Notebooks": {"main": [[{"node": "Save to Database", "type": "main", "index": 0}]]},
+    "Save to Database": {"main": [[{"node": "Log Sync", "type": "main", "index": 0}]]},
+    "Log Sync": {"main": [[{"node": "Summary", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"},
+  "meta": {"instanceId": "platinum-funding"}
+}

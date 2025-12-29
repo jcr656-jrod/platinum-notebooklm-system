@@ -1,0 +1,201 @@
+{
+  "name": "PF-02: Lender Requirements Lookup",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lender-requirements",
+        "options": {"responseMode": "responseNode"}
+      },
+      "id": "webhook",
+      "name": "Requirements Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "lender-requirements"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst body = input.body || input;\n\nconst lenderName = (body.lenderName || body.lender_name || body.lender || body.bank || '').trim();\nconst lenderType = body.lenderType || 'BUSINESS';\nconst forceRefresh = body.forceRefresh || body.force_refresh || false;\n\nif (!lenderName) {\n  throw new Error('No lender name provided');\n}\n\n// Clean lender name for search\nconst cleanName = lenderName.replace(/[^a-zA-Z0-9\\s]/g, ' ').trim();\n\nreturn {\n  json: {\n    lenderName,\n    lenderNameClean: cleanName,\n    lenderNameLower: lenderName.toLowerCase(),\n    lenderType,\n    forceRefresh,\n    searchQuery: `${cleanName} business loan requirements minimum credit score time in business revenue`,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "id": "parse",
+      "name": "Parse Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=SELECT r.*, k.summary as notebook_summary, k.insights_json as notebook_insights\nFROM wp_lender_requirements r\nLEFT JOIN wp_lender_knowledge_base k ON LOWER(k.notebook_title) LIKE CONCAT('%', LOWER('{{$json.lenderNameLower}}'), '%')\nWHERE LOWER(r.lender_name) LIKE CONCAT('%', LOWER('{{$json.lenderNameLower}}'), '%')\n   OR LOWER(r.lender_name) LIKE CONCAT('%', LOWER('{{$json.lenderNameClean}}'), '%')\nORDER BY r.last_updated DESC\nLIMIT 1"
+      },
+      "id": "check-db",
+      "name": "Check Database",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [440, 300],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "loose"},
+          "conditions": [{
+            "id": "has-data",
+            "leftValue": "={{ $json.id }}",
+            "rightValue": "",
+            "operator": {"type": "string", "operation": "exists"}
+          }],
+          "combinator": "and"
+        }
+      },
+      "id": "if-cached",
+      "name": "Found in DB?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst request = $('Parse Request').first().json;\n\n// Check if cache is fresh (7 days)\nconst lastUpdated = new Date(data.last_updated);\nconst ageHours = (Date.now() - lastUpdated.getTime()) / (1000 * 60 * 60);\nconst isFresh = ageHours < 168; // 7 days\n\n// Parse notebook insights\nlet notebookInsights = [];\ntry {\n  if (data.notebook_insights) {\n    const insights = JSON.parse(data.notebook_insights);\n    notebookInsights = insights.slice(0, 3).map(i => ({\n      content: i.content?.substring(0, 300) + '...',\n      timestamp: i.timestamp\n    }));\n  }\n} catch(e) {}\n\nreturn {\n  json: {\n    success: true,\n    source: 'database',\n    cached: true,\n    fresh: isFresh,\n    cacheAgeHours: Math.round(ageHours),\n    lenderName: data.lender_name || request.lenderName,\n    requirements: {\n      creditScore: {\n        min: data.credit_score_min,\n        max: data.credit_score_max,\n        notes: data.credit_score_notes\n      },\n      timeInBusiness: data.time_in_business || 'Contact lender',\n      revenue: {\n        annual: data.annual_revenue_min,\n        monthly: data.monthly_revenue_min\n      },\n      loanDetails: {\n        types: data.loan_types ? data.loan_types.split(',').map(t => t.trim()) : [],\n        amountMin: data.loan_amount_min,\n        amountMax: data.loan_amount_max,\n        amountRange: data.loan_amount_min && data.loan_amount_max \n          ? `$${Number(data.loan_amount_min).toLocaleString()} - $${Number(data.loan_amount_max).toLocaleString()}`\n          : 'Varies'\n      },\n      documentation: data.documentation_required \n        ? data.documentation_required.split(',').map(d => d.trim()) \n        : ['Contact lender for details'],\n      approvalTime: data.approval_time || 'Varies',\n      collateralRequired: data.collateral_required,\n      personalGuarantee: data.personal_guarantee,\n      specialNotes: data.special_notes\n    },\n    website: data.website_url,\n    phone: data.phone_number,\n    notebookContext: data.notebook_summary ? {\n      summary: data.notebook_summary,\n      insights: notebookInsights\n    } : null,\n    confidence: data.confidence_score,\n    lastUpdated: data.last_updated\n  }\n};"
+      },
+      "id": "format-cached",
+      "name": "Format Cached Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/apify~google-search-scraper/runs?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"queries\": \"{{$('Parse Request').first().json.searchQuery}}\",\n  \"maxPagesPerQuery\": 1,\n  \"resultsPerPage\": 8,\n  \"languageCode\": \"en\",\n  \"mobileResults\": false\n}"
+      },
+      "id": "apify-search",
+      "name": "Google Search via Apify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 400]
+    },
+    {
+      "parameters": {
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "wait-search",
+      "name": "Wait 5s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1100, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{$('Google Search via Apify').item.json.data.id}}/dataset/items?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9"
+      },
+      "id": "get-results",
+      "name": "Get Search Results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.first().json;\nconst request = $('Parse Request').first().json;\n\nlet snippets = [];\nlet urls = [];\n\nif (Array.isArray(results)) {\n  for (const result of results) {\n    if (result.organicResults) {\n      for (const item of result.organicResults.slice(0, 8)) {\n        const snippet = item.description || item.snippet || '';\n        if (snippet.length > 50) {\n          snippets.push(snippet);\n        }\n        if (item.url) urls.push(item.url);\n      }\n    }\n  }\n}\n\nconst combinedText = snippets.join('\\n\\n');\n\nreturn {\n  json: {\n    lenderName: request.lenderName,\n    searchSnippets: combinedText,\n    snippetCount: snippets.length,\n    sourceUrls: urls.slice(0, 5)\n  }\n};"
+      },
+      "id": "extract-snippets",
+      "name": "Extract Snippets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyBQJKQIiexeLvuKOBWqlCvdWqG2lJVRO8o",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Extract business loan requirements from these search results for {{$json.lenderName}}.\\n\\nSearch Results:\\n{{$json.searchSnippets.substring(0, 6000)}}\\n\\nExtract and return ONLY a valid JSON object with these exact fields (use null if not found, numbers without quotes for numeric fields):\\n{\\n  \\\"credit_score_min\\\": <number or null>,\\n  \\\"credit_score_max\\\": <number or null>,\\n  \\\"time_in_business\\\": \\\"<string like '2 years' or null>\\\",\\n  \\\"annual_revenue_min\\\": \\\"<string like '$100,000' or null>\\\",\\n  \\\"monthly_revenue_min\\\": \\\"<string or null>\\\",\\n  \\\"documentation_required\\\": [<array of strings>],\\n  \\\"loan_types\\\": [<array of strings like 'Term Loan', 'SBA 7(a)', 'Line of Credit'>],\\n  \\\"loan_amount_min\\\": <number or null>,\\n  \\\"loan_amount_max\\\": <number or null>,\\n  \\\"approval_time\\\": \\\"<string like '24-48 hours' or null>\\\",\\n  \\\"collateral_required\\\": \\\"<'yes', 'no', 'sometimes', or 'unknown'>\\\",\\n  \\\"personal_guarantee\\\": \\\"<'yes', 'no', 'sometimes', or 'unknown'>\\\",\\n  \\\"special_notes\\\": \\\"<any important additional info or null>\\\",\\n  \\\"website_url\\\": \\\"<official website if found or null>\\\",\\n  \\\"confidence\\\": <0.0 to 1.0 based on data quality>\\n}\\n\\nReturn ONLY the JSON object, no markdown, no explanation.\"\n    }]\n  }],\n  \"generationConfig\": {\\n    \"temperature\\\": 0.1,\\n    \"maxOutputTokens\\\": 1500\\n  }\\n}\""
+      },
+      "id": "gemini-extract",
+      "name": "Gemini Extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const geminiResponse = $input.first().json;\nconst snippetData = $('Extract Snippets').first().json;\nconst request = $('Parse Request').first().json;\n\n// Default requirements\nlet requirements = {\n  credit_score_min: null,\n  credit_score_max: null,\n  time_in_business: null,\n  annual_revenue_min: null,\n  monthly_revenue_min: null,\n  documentation_required: [],\n  loan_types: [],\n  loan_amount_min: null,\n  loan_amount_max: null,\n  approval_time: null,\n  collateral_required: 'unknown',\n  personal_guarantee: 'unknown',\n  special_notes: null,\n  website_url: null,\n  confidence: 0.5\n};\n\ntry {\n  const text = geminiResponse.candidates?.[0]?.content?.parts?.[0]?.text || '';\n  // Extract JSON from response\n  const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n  if (jsonMatch) {\n    const parsed = JSON.parse(jsonMatch[0]);\n    requirements = { ...requirements, ...parsed };\n  }\n} catch(e) {\n  console.log('Parse error:', e.message);\n}\n\nreturn {\n  json: {\n    lenderName: request.lenderName,\n    requirements,\n    sourceUrls: snippetData.sourceUrls,\n    snippetCount: snippetData.snippetCount,\n    source: 'web_scrape',\n    extractedAt: new Date().toISOString()\n  }\n};"
+      },
+      "id": "parse-gemini",
+      "name": "Parse Gemini Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1980, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=INSERT INTO wp_lender_requirements \n  (lender_name, credit_score_min, credit_score_max, time_in_business, \n   annual_revenue_min, monthly_revenue_min, documentation_required, loan_types,\n   loan_amount_min, loan_amount_max, approval_time, collateral_required,\n   personal_guarantee, special_notes, website_url, source, source_urls,\n   confidence_score, last_updated)\nVALUES (\n  '{{$json.lenderName.replace(/'/g, \"''\")}}',\n  {{$json.requirements.credit_score_min || 'NULL'}},\n  {{$json.requirements.credit_score_max || 'NULL'}},\n  {{$json.requirements.time_in_business ? \"'\" + $json.requirements.time_in_business.replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.requirements.annual_revenue_min ? \"'\" + $json.requirements.annual_revenue_min.replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.requirements.monthly_revenue_min ? \"'\" + $json.requirements.monthly_revenue_min.replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.requirements.documentation_required?.length ? \"'\" + $json.requirements.documentation_required.join(', ').replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.requirements.loan_types?.length ? \"'\" + $json.requirements.loan_types.join(', ').replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.requirements.loan_amount_min || 'NULL'}},\n  {{$json.requirements.loan_amount_max || 'NULL'}},\n  {{$json.requirements.approval_time ? \"'\" + $json.requirements.approval_time.replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  '{{$json.requirements.collateral_required || 'unknown'}}',\n  '{{$json.requirements.personal_guarantee || 'unknown'}}',\n  {{$json.requirements.special_notes ? \"'\" + $json.requirements.special_notes.replace(/'/g, \"''\").substring(0, 1000) + \"'\" : 'NULL'}},\n  {{$json.requirements.website_url ? \"'\" + $json.requirements.website_url + \"'\" : 'NULL'}},\n  'web_scrape',\n  '{{JSON.stringify($json.sourceUrls || [])}}',\n  {{$json.requirements.confidence || 0.5}},\n  NOW()\n)\nON DUPLICATE KEY UPDATE\n  credit_score_min = COALESCE(VALUES(credit_score_min), credit_score_min),\n  credit_score_max = COALESCE(VALUES(credit_score_max), credit_score_max),\n  time_in_business = COALESCE(VALUES(time_in_business), time_in_business),\n  annual_revenue_min = COALESCE(VALUES(annual_revenue_min), annual_revenue_min),\n  documentation_required = COALESCE(VALUES(documentation_required), documentation_required),\n  loan_types = COALESCE(VALUES(loan_types), loan_types),\n  loan_amount_min = COALESCE(VALUES(loan_amount_min), loan_amount_min),\n  loan_amount_max = COALESCE(VALUES(loan_amount_max), loan_amount_max),\n  approval_time = COALESCE(VALUES(approval_time), approval_time),\n  special_notes = COALESCE(VALUES(special_notes), special_notes),\n  website_url = COALESCE(VALUES(website_url), website_url),\n  source = VALUES(source),\n  confidence_score = VALUES(confidence_score),\n  last_updated = NOW()"
+      },
+      "id": "save-requirements",
+      "name": "Save Requirements",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [2200, 400],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $('Parse Gemini Response').first().json;\nconst req = data.requirements;\n\nreturn {\n  json: {\n    success: true,\n    source: 'web_scrape',\n    cached: false,\n    lenderName: data.lenderName,\n    requirements: {\n      creditScore: {\n        min: req.credit_score_min,\n        max: req.credit_score_max,\n        notes: null\n      },\n      timeInBusiness: req.time_in_business || 'Contact lender',\n      revenue: {\n        annual: req.annual_revenue_min,\n        monthly: req.monthly_revenue_min\n      },\n      loanDetails: {\n        types: req.loan_types || [],\n        amountMin: req.loan_amount_min,\n        amountMax: req.loan_amount_max,\n        amountRange: req.loan_amount_min && req.loan_amount_max\n          ? `$${Number(req.loan_amount_min).toLocaleString()} - $${Number(req.loan_amount_max).toLocaleString()}`\n          : 'Varies'\n      },\n      documentation: req.documentation_required || ['Contact lender for details'],\n      approvalTime: req.approval_time || 'Varies',\n      collateralRequired: req.collateral_required,\n      personalGuarantee: req.personal_guarantee,\n      specialNotes: req.special_notes\n    },\n    website: req.website_url || data.sourceUrls?.[0],\n    confidence: req.confidence,\n    sourceUrls: data.sourceUrls,\n    lastUpdated: data.extractedAt,\n    note: 'Requirements extracted from web search and saved for future queries.'\n  }\n};"
+      },
+      "id": "format-scraped",
+      "name": "Format Scraped Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2420, 400]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "mergeByFields": {},
+        "options": {}
+      },
+      "id": "merge",
+      "name": "Merge Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.1,
+      "position": [2640, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2860, 300]
+    }
+  ],
+  "connections": {
+    "Requirements Webhook": {"main": [[{"node": "Parse Request", "type": "main", "index": 0}]]},
+    "Parse Request": {"main": [[{"node": "Check Database", "type": "main", "index": 0}]]},
+    "Check Database": {"main": [[{"node": "Found in DB?", "type": "main", "index": 0}]]},
+    "Found in DB?": {"main": [[{"node": "Format Cached Result", "type": "main", "index": 0}], [{"node": "Google Search via Apify", "type": "main", "index": 0}]]},
+    "Format Cached Result": {"main": [[{"node": "Merge Results", "type": "main", "index": 0}]]},
+    "Google Search via Apify": {"main": [[{"node": "Wait 5s", "type": "main", "index": 0}]]},
+    "Wait 5s": {"main": [[{"node": "Get Search Results", "type": "main", "index": 0}]]},
+    "Get Search Results": {"main": [[{"node": "Extract Snippets", "type": "main", "index": 0}]]},
+    "Extract Snippets": {"main": [[{"node": "Gemini Extract", "type": "main", "index": 0}]]},
+    "Gemini Extract": {"main": [[{"node": "Parse Gemini Response", "type": "main", "index": 0}]]},
+    "Parse Gemini Response": {"main": [[{"node": "Save Requirements", "type": "main", "index": 0}]]},
+    "Save Requirements": {"main": [[{"node": "Format Scraped Result", "type": "main", "index": 0}]]},
+    "Format Scraped Result": {"main": [[{"node": "Merge Results", "type": "main", "index": 1}]]},
+    "Merge Results": {"main": [[{"node": "Respond", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"}
+}

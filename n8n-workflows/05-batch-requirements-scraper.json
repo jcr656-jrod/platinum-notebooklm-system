@@ -1,0 +1,186 @@
+{
+  "name": "PF-05: Batch Requirements Scraper",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "days", "daysInterval": 7}]
+        }
+      },
+      "id": "schedule",
+      "name": "Weekly Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "batch-scrape-requirements",
+        "options": {"responseMode": "lastNode"}
+      },
+      "id": "webhook",
+      "name": "Manual Trigger Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 500],
+      "webhookId": "batch-scrape-requirements"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT DISTINCT lender_name \nFROM wp_lender_state_bureau \nWHERE lender_name NOT IN (\n  SELECT lender_name FROM wp_lender_requirements \n  WHERE last_updated > DATE_SUB(NOW(), INTERVAL 30 DAY)\n)\nGROUP BY lender_name\nORDER BY COUNT(*) DESC\nLIMIT 25"
+      },
+      "id": "get-lenders",
+      "name": "Get Lenders Without Requirements",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [300, 400],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=INSERT INTO wp_notebooklm_sync_log \n  (sync_type, trigger_source, started_at, status, status_message)\nVALUES \n  ('batch_scrape', 'scheduled', NOW(), 'running', \n   'Starting batch scrape for {{$('Get Lenders Without Requirements').all().length}} lenders')"
+      },
+      "id": "log-start",
+      "name": "Log Start",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [520, 400],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split",
+      "name": "Process One at a Time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3.1,
+      "position": [740, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/apify~google-search-scraper/runs?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"queries\": \"{{$json.lender_name}} business loan requirements credit score\",\n  \"maxPagesPerQuery\": 1,\n  \"resultsPerPage\": 5\n}"
+      },
+      "id": "search",
+      "name": "Google Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 400]
+    },
+    {
+      "parameters": {
+        "amount": 8,
+        "unit": "seconds"
+      },
+      "id": "wait",
+      "name": "Wait 8s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1180, 400]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{$('Google Search').item.json.data.id}}/dataset/items?token=apify_api_KoBfWaFOxPSNS4t4PAtWQ1erBQRp663ns2f9"
+      },
+      "id": "get-results",
+      "name": "Get Results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1400, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.first().json;\nconst lenderName = $('Process One at a Time').item.json.lender_name;\n\nlet snippets = [];\nif (Array.isArray(results)) {\n  for (const r of results) {\n    if (r.organicResults) {\n      snippets = r.organicResults.slice(0, 5).map(item => item.description || item.snippet || '').filter(s => s.length > 30);\n    }\n  }\n}\n\nreturn {\n  json: {\n    lenderName,\n    snippets: snippets.join('\\n\\n'),\n    snippetCount: snippets.length\n  }\n};"
+      },
+      "id": "extract",
+      "name": "Extract Snippets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1620, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=AIzaSyBQJKQIiexeLvuKOBWqlCvdWqG2lJVRO8o",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Extract business loan requirements for {{$json.lenderName}} from these search results:\\n\\n{{$json.snippets}}\\n\\nReturn ONLY a JSON object:\\n{\\\"credit_score_min\\\": <number or null>, \\\"time_in_business\\\": \\\"<string or null>\\\", \\\"annual_revenue_min\\\": \\\"<string or null>\\\", \\\"documentation_required\\\": [<array>], \\\"loan_types\\\": [<array>], \\\"loan_amount_min\\\": <number or null>, \\\"loan_amount_max\\\": <number or null>, \\\"approval_time\\\": \\\"<string or null>\\\", \\\"special_notes\\\": \\\"<string or null>\\\", \\\"confidence\\\": <0.0-1.0>}\\n\\nNo markdown, no explanation.\"\n    }]\n  }],\n  \"generationConfig\": {\"temperature\": 0.1, \"maxOutputTokens\": 1000}\n}"
+      },
+      "id": "gemini",
+      "name": "Gemini Extract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1840, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const gemini = $input.first().json;\nconst lenderName = $('Extract Snippets').first().json.lenderName;\n\nlet req = {};\ntry {\n  const text = gemini.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\n  const match = text.match(/\\{[\\s\\S]*\\}/);\n  if (match) req = JSON.parse(match[0]);\n} catch(e) {}\n\nreturn {\n  json: {\n    lenderName,\n    ...req,\n    documentation_required: (req.documentation_required || []).join(', '),\n    loan_types: (req.loan_types || []).join(', ')\n  }\n};"
+      },
+      "id": "parse",
+      "name": "Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2060, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=INSERT INTO wp_lender_requirements \n  (lender_name, credit_score_min, time_in_business, annual_revenue_min,\n   documentation_required, loan_types, loan_amount_min, loan_amount_max,\n   approval_time, special_notes, source, confidence_score, last_updated)\nVALUES (\n  '{{$json.lenderName.replace(/'/g, \"''\")}}',\n  {{$json.credit_score_min || 'NULL'}},\n  {{$json.time_in_business ? \"'\" + $json.time_in_business + \"'\" : 'NULL'}},\n  {{$json.annual_revenue_min ? \"'\" + $json.annual_revenue_min + \"'\" : 'NULL'}},\n  {{$json.documentation_required ? \"'\" + $json.documentation_required.replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.loan_types ? \"'\" + $json.loan_types.replace(/'/g, \"''\") + \"'\" : 'NULL'}},\n  {{$json.loan_amount_min || 'NULL'}},\n  {{$json.loan_amount_max || 'NULL'}},\n  {{$json.approval_time ? \"'\" + $json.approval_time + \"'\" : 'NULL'}},\n  {{$json.special_notes ? \"'\" + $json.special_notes.replace(/'/g, \"''\").substring(0, 500) + \"'\" : 'NULL'}},\n  'web_scrape',\n  {{$json.confidence || 0.5}},\n  NOW()\n)\nON DUPLICATE KEY UPDATE\n  credit_score_min = COALESCE(VALUES(credit_score_min), credit_score_min),\n  time_in_business = COALESCE(VALUES(time_in_business), time_in_business),\n  annual_revenue_min = COALESCE(VALUES(annual_revenue_min), annual_revenue_min),\n  documentation_required = COALESCE(VALUES(documentation_required), documentation_required),\n  loan_types = COALESCE(VALUES(loan_types), loan_types),\n  special_notes = COALESCE(VALUES(special_notes), special_notes),\n  confidence_score = VALUES(confidence_score),\n  last_updated = NOW()"
+      },
+      "id": "save",
+      "name": "Save to DB",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [2280, 400],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    },
+    {
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      },
+      "id": "rate-limit",
+      "name": "Rate Limit Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2500, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=UPDATE wp_notebooklm_sync_log \nSET status = 'completed',\n    completed_at = NOW(),\n    lenders_scraped = {{$('Process One at a Time').all().length}},\n    requirements_updated = {{$('Process One at a Time').all().length}},\n    duration_seconds = TIMESTAMPDIFF(SECOND, started_at, NOW())\nWHERE id = (SELECT MAX(id) FROM (SELECT id FROM wp_notebooklm_sync_log WHERE sync_type = 'batch_scrape') t)"
+      },
+      "id": "log-complete",
+      "name": "Log Complete",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [2720, 400],
+      "credentials": {"mySql": {"id": "MYSQL_CREDENTIAL_ID", "name": "Platinum Funding MySQL"}}
+    }
+  ],
+  "connections": {
+    "Weekly Trigger": {"main": [[{"node": "Get Lenders Without Requirements", "type": "main", "index": 0}]]},
+    "Manual Trigger Webhook": {"main": [[{"node": "Get Lenders Without Requirements", "type": "main", "index": 0}]]},
+    "Get Lenders Without Requirements": {"main": [[{"node": "Log Start", "type": "main", "index": 0}]]},
+    "Log Start": {"main": [[{"node": "Process One at a Time", "type": "main", "index": 0}]]},
+    "Process One at a Time": {"main": [[{"node": "Google Search", "type": "main", "index": 0}], [{"node": "Log Complete", "type": "main", "index": 0}]]},
+    "Google Search": {"main": [[{"node": "Wait 8s", "type": "main", "index": 0}]]},
+    "Wait 8s": {"main": [[{"node": "Get Results", "type": "main", "index": 0}]]},
+    "Get Results": {"main": [[{"node": "Extract Snippets", "type": "main", "index": 0}]]},
+    "Extract Snippets": {"main": [[{"node": "Gemini Extract", "type": "main", "index": 0}]]},
+    "Gemini Extract": {"main": [[{"node": "Parse Response", "type": "main", "index": 0}]]},
+    "Parse Response": {"main": [[{"node": "Save to DB", "type": "main", "index": 0}]]},
+    "Save to DB": {"main": [[{"node": "Rate Limit Wait", "type": "main", "index": 0}]]},
+    "Rate Limit Wait": {"main": [[{"node": "Process One at a Time", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"}
+}
